@@ -1091,12 +1091,6 @@ void Menu::start_game(int mode, int settings)
     // Enhanced Settings
     if (settings == 1)
     {
-        if (!config.video.hires)
-        {
-            if (config.video.scale > 1)
-                config.video.scale >>= 1;
-        }
-
         if (!config.sound.fix_samples)
         {
             if (roms.load_pcm_rom(true) == 0)
@@ -1105,7 +1099,6 @@ void Menu::start_game(int mode, int settings)
 
         config.set_fps(config.video.fps = 2);
         config.video.widescreen     = 1;
-        config.video.hires          = 1;
         config.engine.level_objects = 1;
         config.engine.new_attract   = 1;
         config.engine.fix_bugs      = 1;

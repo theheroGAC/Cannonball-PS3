@@ -215,20 +215,33 @@ void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t prior
     if ((yScroll & 0x8000) != 0)
         yScroll = (text_ram[0xf16 + (0x40 * page_index) + 0] << 8) | text_ram[0xf16 + (0x40 * page_index) + 1];
 
+    const int16_t yScrollM = static_cast<int16_t>(yScroll & 0x1ff);
+    const int16_t xOff = static_cast<int16_t>((x_clamp - xScroll) & 0x3ff);
+
     for (int my = 0; my < 64; my++) 
     {
+        y = static_cast<int16_t>((8 * my) - yScrollM);
+        if (y < -288)
+            y += 512;
+        if (y <= -8 || y >= S16_HEIGHT)
+            continue;
+
+        const uint16_t page_row = (my < 32) ? EffPage : static_cast<uint16_t>(EffPage >> 8);
+        const uint16_t page_l = page_row & 0x0f;
+        const uint16_t page_r = (page_row >> 4) & 0x0f;
+        const uint32_t row_off = (2 * 64 * my) & 0xfff;
+
         for (int mx = 0; mx < 128; mx++) 
         {
-            if (my < 32 && mx < 64)                    // top left
-                ActPage = (EffPage >> 0) & 0x0f;
-            if (my < 32 && mx >= 64)                   // top right
-                ActPage = (EffPage >> 4) & 0x0f;
-            if (my >= 32 && mx < 64)                   // bottom left
-                ActPage = (EffPage >> 8) & 0x0f;
-            if (my >= 32 && mx >= 64)                  // bottom right page
-                ActPage = (EffPage >> 12) & 0x0f;
+            x = static_cast<int16_t>((8 * mx) - xOff);
+            if (x < -x_clamp)
+                x += 1024;
+            if (x <= -8 || x >= s16_width_noscale)
+                continue;
 
-            uint32_t TileIndex = 64 * 32 * 2 * ActPage + ((2 * 64 * my) & 0xfff) + ((2 * mx) & 0x7f);
+            ActPage = (mx < 64) ? page_l : page_r;
+
+            uint32_t TileIndex = (static_cast<uint32_t>(ActPage) << 12) | row_off | static_cast<uint32_t>((2 * mx) & 0x7f);
 
             uint16_t Data = (tile_ram[TileIndex + 0] << 8) | tile_ram[TileIndex + 1];
 
@@ -237,27 +250,12 @@ void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t prior
             if (Priority == priority_draw) 
             {
                 uint32_t Code = Data & 0x1fff;
-                Code = tile_banks[Code / 0x1000] * 0x1000 + Code % 0x1000;
+                Code = tile_banks[(Code >> 12) & 1] * 0x1000 + (Code & 0xfff);
                 Code &= (NUM_TILES - 1);
 
                 if (Code == 0) continue;
 
                 Colour = (Data >> 6) & 0x7f;
-
-                x = 8 * mx;
-                y = 8 * my;
-
-                // We take into account the internal screen resolution here
-                // to account for widescreen mode.
-                x -= (x_clamp - xScroll) & 0x3ff;
-
-                if (x < -x_clamp)
-                    x += 1024;
-
-                y -= yScroll & 0x1ff;
-
-                if (y < -288)
-                    y += 512;
 
                 uint16_t ColourOff = TILEMAP_COLOUR_OFFSET;
                 if (Colour >= 0x20)
@@ -269,7 +267,7 @@ void hwtiles::render_tile_layer(uint16_t* buf, uint8_t page_index, uint8_t prior
 
                 if (x > 7 && x < (s16_width_noscale - 8) && y > 7 && y <= (S16_HEIGHT - 8))
                     (this->*render8x8_tile_mask)(buf, Code, x, y, Colour, 3, 0, ColourOff);
-                else if (x > -8 && x < s16_width_noscale && y > -8 && y < S16_HEIGHT)
+                else
 					(this->*render8x8_tile_mask_clip)(buf, Code, x, y, Colour, 3, 0, ColourOff);
             } // end priority check
         }
@@ -408,6 +406,12 @@ void hwtiles::render8x8_tile_mask_clip_lores(
 // Note that the tilemaps are displayed at the same resolution, we just want everything to be
 // proportional.
 // ------------------------------------------------------------------------------------------------
+static inline void tile_set_x4(uint16_t *buf, const int32_t stride, const uint32_t data)
+{
+    uint16_t d = static_cast<uint16_t>(data);
+    buf[0] = buf[1] = buf[stride] = buf[stride + 1] = d;
+}
+
 void hwtiles::render8x8_tile_mask_hires(
     uint16_t *buf,
     uint16_t nTileNumber, 
@@ -418,9 +422,10 @@ void hwtiles::render8x8_tile_mask_hires(
     uint16_t nMaskColour, 
     uint16_t nPaletteOffset) 
 {
+    const int32_t stride = config.s16_width;
     uint32_t nPalette = (nTilePalette << nColourDepth) | nMaskColour;
     uint32_t* pTileData = tiles + (nTileNumber << 3);
-    buf += ((StartY << 1) * config.s16_width) + (StartX << 1);
+    buf += ((StartY << 1) * stride) + (StartX << 1);
 
     for (int y = 0; y < 8; y++) 
     {
@@ -437,16 +442,16 @@ void hwtiles::render8x8_tile_mask_hires(
             uint32_t c1 = (p0 >> 24) & 0xf;
             uint32_t c0 = (p0 >> 28);
 
-            if (c0) set_pixel_x4(&buf[0],  nPalette + c0);
-            if (c1) set_pixel_x4(&buf[2],  nPalette + c1);
-            if (c2) set_pixel_x4(&buf[4],  nPalette + c2);
-            if (c3) set_pixel_x4(&buf[6],  nPalette + c3);
-            if (c4) set_pixel_x4(&buf[8],  nPalette + c4);
-            if (c5) set_pixel_x4(&buf[10], nPalette + c5);
-            if (c6) set_pixel_x4(&buf[12], nPalette + c6);
-            if (c7) set_pixel_x4(&buf[14], nPalette + c7);
+            if (c0) tile_set_x4(&buf[0],  stride, nPalette + c0);
+            if (c1) tile_set_x4(&buf[2],  stride, nPalette + c1);
+            if (c2) tile_set_x4(&buf[4],  stride, nPalette + c2);
+            if (c3) tile_set_x4(&buf[6],  stride, nPalette + c3);
+            if (c4) tile_set_x4(&buf[8],  stride, nPalette + c4);
+            if (c5) tile_set_x4(&buf[10], stride, nPalette + c5);
+            if (c6) tile_set_x4(&buf[12], stride, nPalette + c6);
+            if (c7) tile_set_x4(&buf[14], stride, nPalette + c7);
         }
-        buf += (config.s16_width << 1);
+        buf += (stride << 1);
         pTileData++;
     }
 }
@@ -461,9 +466,10 @@ void hwtiles::render8x8_tile_mask_clip_hires(
     uint16_t nMaskColour, 
     uint16_t nPaletteOffset) 
 {
+    const int32_t stride = config.s16_width;
     uint32_t nPalette = (nTilePalette << nColourDepth) | nMaskColour;
     uint32_t* pTileData = tiles + (nTileNumber << 3);
-    buf += ((StartY << 1) * config.s16_width) + (StartX << 1);
+    buf += ((StartY << 1) * stride) + (StartX << 1);
 
     for (int y = 0; y < 8; y++) 
     {
@@ -482,17 +488,17 @@ void hwtiles::render8x8_tile_mask_clip_hires(
                 uint32_t c1 = (p0 >> 24) & 0xf;
                 uint32_t c0 = (p0 >> 28);
 
-                if (c0 && 0 + StartX >= 0 && 0 + StartX < s16_width_noscale) set_pixel_x4(&buf[0],  nPalette + c0);
-                if (c1 && 1 + StartX >= 0 && 1 + StartX < s16_width_noscale) set_pixel_x4(&buf[2],  nPalette + c1);
-                if (c2 && 2 + StartX >= 0 && 2 + StartX < s16_width_noscale) set_pixel_x4(&buf[4],  nPalette + c2);
-                if (c3 && 3 + StartX >= 0 && 3 + StartX < s16_width_noscale) set_pixel_x4(&buf[6],  nPalette + c3);
-                if (c4 && 4 + StartX >= 0 && 4 + StartX < s16_width_noscale) set_pixel_x4(&buf[8],  nPalette + c4);
-                if (c5 && 5 + StartX >= 0 && 5 + StartX < s16_width_noscale) set_pixel_x4(&buf[10], nPalette + c5);
-                if (c6 && 6 + StartX >= 0 && 6 + StartX < s16_width_noscale) set_pixel_x4(&buf[12], nPalette + c6);
-                if (c7 && 7 + StartX >= 0 && 7 + StartX < s16_width_noscale) set_pixel_x4(&buf[14], nPalette + c7);
+                if (c0 && 0 + StartX >= 0 && 0 + StartX < s16_width_noscale) tile_set_x4(&buf[0],  stride, nPalette + c0);
+                if (c1 && 1 + StartX >= 0 && 1 + StartX < s16_width_noscale) tile_set_x4(&buf[2],  stride, nPalette + c1);
+                if (c2 && 2 + StartX >= 0 && 2 + StartX < s16_width_noscale) tile_set_x4(&buf[4],  stride, nPalette + c2);
+                if (c3 && 3 + StartX >= 0 && 3 + StartX < s16_width_noscale) tile_set_x4(&buf[6],  stride, nPalette + c3);
+                if (c4 && 4 + StartX >= 0 && 4 + StartX < s16_width_noscale) tile_set_x4(&buf[8],  stride, nPalette + c4);
+                if (c5 && 5 + StartX >= 0 && 5 + StartX < s16_width_noscale) tile_set_x4(&buf[10], stride, nPalette + c5);
+                if (c6 && 6 + StartX >= 0 && 6 + StartX < s16_width_noscale) tile_set_x4(&buf[12], stride, nPalette + c6);
+                if (c7 && 7 + StartX >= 0 && 7 + StartX < s16_width_noscale) tile_set_x4(&buf[14], stride, nPalette + c7);
             }
         }
-        buf += (config.s16_width << 1);
+        buf += (stride << 1);
         pTileData++;
     }
 }

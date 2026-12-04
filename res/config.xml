@@ -16,7 +16,7 @@
 		<fps>2</fps>
 		<fps_counter>0</fps_counter>
 		<widescreen>1</widescreen>
-		<hires>1</hires>
+		<hires>0</hires>
 		<filtering>0</filtering>
 		<vsync>1</vsync>
 		<shadow>0</shadow>

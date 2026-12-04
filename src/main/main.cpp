@@ -1,6 +1,5 @@
 #include <sys/process.h>
 #include <sys/stat.h>
-#include <sys/systime.h>
 #include <cstring>
 #include <cstdio>
 #include <SDL.h>
@@ -99,7 +98,6 @@ static void tick_engine_frame()
             {
                 outrun.tick(tick_frame);
                 if (tick_frame) input.frame_done();
-                osoundint.tick();
             }
             else
             {
@@ -126,7 +124,6 @@ static void tick_engine_frame()
         case STATE_MENU:
             menu->tick();
             input.frame_done();
-            osoundint.tick();
             break;
 
         case STATE_INIT_MENU:
@@ -146,16 +143,6 @@ static void tick_engine_frame()
     }
 }
 
-static uint64_t ps3_us_now()
-{
-    u64 sec = 0;
-    u64 nsec = 0;
-    if (sysGetCurrentTime(&sec, &nsec) == 0) {
-        return static_cast<uint64_t>(sec) * 1000000ULL + static_cast<uint64_t>(nsec / 1000ULL);
-    }
-    return static_cast<uint64_t>(ps3_ticks_ms()) * 1000ULL;
-}
-
 static void run_session_loop()
 {
     Timer fps_count;
@@ -165,27 +152,20 @@ static void run_session_loop()
     Timer frame_time;
     double deltatime = 0;
     int deltaintegral = 0;
-
-    uint64_t acc_tick_us = 0;
-    uint64_t acc_prep_us = 0;
-    uint64_t acc_rend_us = 0;
-    uint64_t acc_aud_us = 0;
-    uint32_t perf_frames = 0;
-    Timer perf_timer;
-    perf_timer.start();
+    int prod_hold = 0;
 
     g_ps3_pause_requested = 0;
     input.frame_done();
     ps3_video_set_fps(0);
+    ps3_audio_producer_enable(1);
 
     while (state != STATE_QUIT && !g_app_quit)
     {
         frame_time.start();
 
-        uint64_t t0 = ps3_us_now();
+        ps3_snd_lock();
         tick_engine_frame();
-        uint64_t t1 = ps3_us_now();
-        acc_tick_us += (t1 - t0);
+        ps3_snd_unlock();
 
         if (state == STATE_QUIT || g_app_quit)
             break;
@@ -194,9 +174,12 @@ static void run_session_loop()
         {
             g_ps3_pause_requested = 0;
             ps3_input_set_rumble(0.0f);
+            ps3_audio_producer_enable(0);
             int p_act = ps3_ui_pause_menu();
             input.frame_done();
             deltatime = 0;
+            prod_hold = 0;
+            ps3_audio_producer_enable(1);
 
             if (g_app_quit || p_act == PS3_PAUSE_EXIT)
             {
@@ -223,17 +206,23 @@ static void run_session_loop()
             continue;
         }
 
-        uint64_t t2 = ps3_us_now();
         video.prepare_frame();
-        uint64_t t3 = ps3_us_now();
         video.render_frame();
-        uint64_t t4 = ps3_us_now();
-        audio.tick();
-        uint64_t t5 = ps3_us_now();
 
-        acc_prep_us += (t3 - t2);
-        acc_rend_us += (t4 - t3);
-        acc_aud_us  += (t5 - t4);
+        int want_hold = (state == STATE_GAME && pause_engine) ? 1 : 0;
+        if (want_hold != prod_hold)
+        {
+            prod_hold = want_hold;
+            ps3_audio_producer_enable(prod_hold ? 0 : 1);
+        }
+
+        if (!prod_hold && (!ps3_audio_producer_alive() || ps3_audio_is_paused()))
+        {
+            ps3_snd_lock();
+            osoundint.tick();
+            audio.tick();
+            ps3_snd_unlock();
+        }
 
         deltatime += frame_ms;
         deltaintegral = static_cast<int>(deltatime);
@@ -250,7 +239,6 @@ static void run_session_loop()
         }
 
         frame_cnt++;
-        perf_frames++;
         if (fps_count.get_ticks() >= 1000)
         {
             fps_counter = frame_cnt;
@@ -258,30 +246,10 @@ static void run_session_loop()
             frame_cnt = 0;
             fps_count.start();
         }
-        if (perf_timer.get_ticks() >= 2000 && perf_frames > 0)
-        {
-            uint32_t tick10 = static_cast<uint32_t>(acc_tick_us / (perf_frames * 100ULL));
-            uint32_t prep10 = static_cast<uint32_t>(acc_prep_us / (perf_frames * 100ULL));
-            uint32_t rend10 = static_cast<uint32_t>(acc_rend_us / (perf_frames * 100ULL));
-            uint32_t aud10  = static_cast<uint32_t>(acc_aud_us  / (perf_frames * 100ULL));
-            ps3_log("perf: fps=%d w=%d tick=%u.%u prep=%u.%u rend=%u.%u aud=%u.%u ms buf=%u\n",
-                    fps_counter,
-                    config.s16_width,
-                    static_cast<unsigned>(tick10 / 10u), static_cast<unsigned>(tick10 % 10u),
-                    static_cast<unsigned>(prep10 / 10u), static_cast<unsigned>(prep10 % 10u),
-                    static_cast<unsigned>(rend10 / 10u), static_cast<unsigned>(rend10 % 10u),
-                    static_cast<unsigned>(aud10 / 10u),  static_cast<unsigned>(aud10 % 10u),
-                    static_cast<unsigned>(ps3_audio_buffered_frames()));
-            acc_tick_us = 0;
-            acc_prep_us = 0;
-            acc_rend_us = 0;
-            acc_aud_us = 0;
-            perf_frames = 0;
-            perf_timer.start();
-        }
     }
 
     ps3_input_set_rumble(0.0f);
+    ps3_audio_producer_enable(0);
     ps3_video_set_fps(0);
     ps3_saves_sync_all(true);
     osoundint.queue_clear();
@@ -334,6 +302,13 @@ int main(int argc, char* argv[])
         config.data.res_path = g_ps3_res_dir;
     if (config.data.save_path.empty())
         config.data.save_path = g_ps3_save_dir;
+    if (g_ps3_cfg.perf_rev < 1)
+    {
+        config.video.hires = 0;
+        g_ps3_cfg.perf_rev = 1;
+        ps3_config_save();
+        config.save();
+    }
     ps3_boot_mark("config_load_ok");
 
     ps3_boot_mark("roms_scan_begin");

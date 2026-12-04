@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export PS3DEV="${PS3DEV:-/mnt/d/ps3dev-sdk}"
+export PS3DEV="${PS3DEV:-/mnt/d/ps3-dev}"
 export PSL1GHT="${PSL1GHT:-$PS3DEV}"
 export PORTLIBS="${PORTLIBS:-$PS3DEV/portlibs/ppu}"
 export PATH="$PS3DEV/bin:$PS3DEV/ppu/bin:$PATH"

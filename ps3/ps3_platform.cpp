@@ -594,6 +594,7 @@ void ps3_config_defaults(void)
     g_ps3_cfg.splash_enabled = 1;
     g_ps3_cfg.volume_pct = 100;
     g_ps3_cfg.control_preset = 0;
+    g_ps3_cfg.perf_rev = 0;
 }
 
 void ps3_config_load(void)
@@ -616,6 +617,7 @@ void ps3_config_load(void)
             else if (strcmp(k, "splash_enabled") == 0) g_ps3_cfg.splash_enabled = v ? 1 : 0;
             else if (strcmp(k, "volume_pct") == 0 && v >= 0 && v <= 100) g_ps3_cfg.volume_pct = v;
             else if (strcmp(k, "control_preset") == 0 && v >= 0 && v <= 2) g_ps3_cfg.control_preset = v;
+            else if (strcmp(k, "perf_rev") == 0 && v >= 0) g_ps3_cfg.perf_rev = v;
         }
     }
     fclose(fp);
@@ -636,6 +638,7 @@ void ps3_config_save(void)
     fprintf(fp, "splash_enabled=%d\n", g_ps3_cfg.splash_enabled);
     fprintf(fp, "volume_pct=%d\n", g_ps3_cfg.volume_pct);
     fprintf(fp, "control_preset=%d\n", g_ps3_cfg.control_preset);
+    fprintf(fp, "perf_rev=%d\n", g_ps3_cfg.perf_rev);
     fclose(fp);
 }
 

@@ -14,8 +14,9 @@
 #define PS3_RING_MASK (PS3_RING_FRAMES - 1)
 #define PS3_AUDIO_PRIME_FRAMES 3200u
 #define PS3_AUDIO_TARGET_FRAMES 4096u
-#define PS3_AUDIO_DEADZONE_FRAMES 800
+#define PS3_AUDIO_DEADZONE_FRAMES 1200
 #define PS3_AUDIO_MAX_FRAMES 12288u
+#define PS3_AUDIO_FILL_FRAMES 4096u
 
 static volatile int g_audio_running = 0;
 static volatile int g_audio_paused = 1;
@@ -32,6 +33,83 @@ static sys_event_queue_t g_evt_queue = 0;
 static u64 g_queue_key = 0;
 static sys_ppu_thread_t g_audio_thread = 0;
 static int g_audio_inited = 0;
+
+static sys_mutex_t g_snd_mutex = 0;
+static int g_snd_mutex_ok = 0;
+static volatile int g_prod_running = 0;
+static volatile int g_prod_enabled = 0;
+static sys_ppu_thread_t g_prod_thread = 0;
+static int g_prod_created = 0;
+
+void ps3_snd_lock(void)
+{
+    if (g_snd_mutex_ok) {
+        sysMutexLock(g_snd_mutex, 0);
+    }
+}
+
+void ps3_snd_unlock(void)
+{
+    if (g_snd_mutex_ok) {
+        sysMutexUnlock(g_snd_mutex);
+    }
+}
+
+static void producer_thread_entry(void *arg)
+{
+    (void)arg;
+    while (g_prod_running) {
+        if (!g_prod_enabled || g_audio_paused || g_app_quit) {
+            usleep(2000);
+            continue;
+        }
+
+        uint32_t before = ps3_audio_buffered_frames();
+        if (before >= PS3_AUDIO_FILL_FRAMES) {
+            usleep(1500);
+            continue;
+        }
+
+        int produced = 0;
+        ps3_snd_lock();
+        if (g_prod_enabled && !g_audio_paused && osoundint.pcm && osoundint.ym) {
+            osoundint.tick();
+            cannonball::audio.tick();
+            produced = 1;
+        }
+        ps3_snd_unlock();
+
+        uint32_t after = ps3_audio_buffered_frames();
+        if (!produced || after <= before) {
+            usleep(1000);
+        } else if (after >= PS3_AUDIO_PRIME_FRAMES) {
+            usleep(500);
+        }
+    }
+    sysThreadExit(0);
+}
+
+int ps3_audio_is_paused(void)
+{
+    return g_audio_paused ? 1 : 0;
+}
+
+void ps3_audio_producer_enable(int on)
+{
+    if (on) {
+        __sync_synchronize();
+        g_prod_enabled = 1;
+        return;
+    }
+    ps3_snd_lock();
+    g_prod_enabled = 0;
+    ps3_snd_unlock();
+}
+
+int ps3_audio_producer_alive(void)
+{
+    return (g_prod_created && g_prod_running) ? 1 : 0;
+}
 
 static void audio_thread_entry(void *arg)
 {
@@ -261,12 +339,43 @@ int ps3_audio_init(void)
             static_cast<unsigned>(num_blocks),
             static_cast<unsigned>(g_port_cfg.audioDataStart));
     g_audio_inited = 1;
+
+    g_prod_enabled = 0;
+    g_prod_running = 1;
+    __sync_synchronize();
+
+    sys_mutex_attr_t mattr;
+    sysMutexAttrInitialize(mattr);
+    mattr.attr_protocol = SYS_MUTEX_PROTOCOL_PRIO_INHERIT;
+    mattr.attr_recursive = SYS_MUTEX_ATTR_RECURSIVE;
+    if (sysMutexCreate(&g_snd_mutex, &mattr) == 0) {
+        g_snd_mutex_ok = 1;
+    } else {
+        g_snd_mutex_ok = 0;
+    }
+
+    char pname[] = "cannonball_snd";
+    if (g_snd_mutex_ok && sysThreadCreate(&g_prod_thread, producer_thread_entry, nullptr, 1001, 0x40000, THREAD_JOINABLE, pname) == 0) {
+        g_prod_created = 1;
+        ps3_log("ps3_audio producer ok\n");
+    } else {
+        g_prod_running = 0;
+        g_prod_created = 0;
+        ps3_log("ps3_audio producer failed, using main thread audio\n");
+    }
     return 0;
 }
 
 void ps3_audio_shutdown(void)
 {
     if (!g_audio_inited) return;
+    if (g_prod_created) {
+        g_prod_enabled = 0;
+        g_prod_running = 0;
+        u64 pret = 0;
+        sysThreadJoin(g_prod_thread, &pret);
+        g_prod_created = 0;
+    }
     g_audio_running = 0;
     u64 retval = 0;
     sysThreadJoin(g_audio_thread, &retval);
@@ -275,6 +384,10 @@ void ps3_audio_shutdown(void)
     audioPortClose(g_audio_port);
     sysEventQueueDestroy(g_evt_queue, 0);
     audioQuit();
+    if (g_snd_mutex_ok) {
+        sysMutexDestroy(g_snd_mutex);
+        g_snd_mutex_ok = 0;
+    }
     g_audio_inited = 0;
 }
 

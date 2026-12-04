@@ -31,6 +31,7 @@ static int g_prev_src_w = -1;
 static int g_prev_src_h = -1;
 static int g_prev_aspect = -1;
 static int g_prev_overscan = -1;
+static int g_geom_logged = 0;
 
 extern "C" void __real_rsxSetTransferScaleSurface(void *context, void *scale, void *surface);
 extern "C" void __wrap_rsxSetTransferScaleSurface(void *context, void *scale, void *surface)
@@ -484,6 +485,19 @@ void ps3_video_draw_game_buffer(const uint16_t *src_pixels, const uint32_t *pale
 
     int dst_x = 0, dst_y = 0, dst_w = g_out_w, dst_h = g_out_h;
     compute_dest_rect(src_w, src_h, &dst_x, &dst_y, &dst_w, &dst_h);
+
+    if (!g_geom_logged) {
+        SDL_RendererInfo ri;
+        const char *rname = "?";
+        if (SDL_GetRendererInfo(g_ren, &ri) == 0 && ri.name) rname = ri.name;
+        int pal_nz = 0;
+        for (int i = 0; i < 0x2000; i++)
+            if (palette_rgb[i] != 0) pal_nz++;
+        ps3_log("video: src=%dx%d dst=%d,%d %dx%d win=%dx%d over=%d%% aspect=%d ren=%s tex=%d pal_nz=%d\n",
+                src_w, src_h, dst_x, dst_y, dst_w, dst_h, g_out_w, g_out_h,
+                g_ps3_cfg.overscan_pct, g_ps3_cfg.aspect, rname, g_game_tex ? 1 : 0, pal_nz);
+        g_geom_logged = 1;
+    }
 
     g_rsx_hw_linear = (g_ps3_cfg.linear_filter != 0) ? 1 : 0;
 

@@ -5,7 +5,7 @@
 #include <string>
 
 #define PS3_APP_NAME "Cannonball PS3"
-#define PS3_APP_VERSION "0.35-PS3"
+#define PS3_APP_VERSION "build 1.05"
 #define PS3_TITLE_ID "CNBLPS300"
 #define PS3_AUTHOR "theheroGAC"
 
@@ -77,6 +77,7 @@ struct ps3_config_t {
     int splash_enabled;
     int volume_pct;
     int control_preset;
+    int perf_rev;
 };
 
 #define PS3_ROM_REVB_COUNT 31
@@ -166,6 +167,11 @@ void ps3_audio_tick_frame(void);
 void ps3_audio_push_frames(const int16_t *stereo_frames, uint32_t frame_count);
 uint32_t ps3_audio_buffered_frames(void);
 void ps3_audio_clear_ring(void);
+int ps3_audio_is_paused(void);
+void ps3_audio_producer_enable(int on);
+int ps3_audio_producer_alive(void);
+void ps3_snd_lock(void);
+void ps3_snd_unlock(void);
 
 void ps3_input_init(void);
 void ps3_input_shutdown(void);

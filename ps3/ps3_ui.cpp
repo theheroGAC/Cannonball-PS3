@@ -812,7 +812,7 @@ int ps3_ui_main_menu(ps3_rom_report_t *rep)
         char val[96];
 
         if (cur_tab == 0) {
-            draw_row_option(lx, ly + 0 * 48, lw, r == 0, "PLAY ARCADE - ENHANCED", "60FPS / 16:9 / HIRES");
+            draw_row_option(lx, ly + 0 * 48, lw, r == 0, "PLAY ARCADE - ENHANCED", "60FPS / 16:9 WIDE");
             draw_row_option(lx, ly + 1 * 48, lw, r == 1, "PLAY ARCADE - ORIGINAL", "AUTHENTIC 4:3");
             draw_row_option(lx, ly + 2 * 48, lw, r == 2, "CONTINUOUS MODE", "ALL 15 STAGES");
             snprintf(val, sizeof(val), "%d", config.cont_traffic);

@@ -48,8 +48,6 @@
 *
  *******************************************************************************************/
 
-// Enable for hardware pixel accuracy, where sprite shadowing delayed by 1 clock cycle (slower)
-#define PIXEL_ACCURACY 0 
 
 hwsprites::hwsprites()
 {
@@ -142,52 +140,93 @@ void hwsprites::swap()
     }
 }
 
-#if PIXEL_ACCURACY
+static inline void spr_fill(uint16_t* pPixel, const int32_t x, const int32_t dx, int32_t cnt,
+                            const int32_t x1, const int32_t x2, const uint16_t val, const int32_t shadow)
+{
+    int32_t lo, hi;
 
-// Reproduces glowy edge around sprites on top of shadows as seen on Hardware.
-// Believed to be caused by shadowing being out by one clock cycle / pixel.
-//
-// 1/ Sprites Drawn on top of Shadow clears the shadow flags for its opaque pixels.
-// 2/ Either the flag clear or the sprite itself is offset by one pixel horizontally.
-// 
-// Thanks to Alex B. for this implementation.
+    if (dx > 0)
+    {
+        lo = x1 - x;
+        hi = x2 - x;
+    }
+    else
+    {
+        lo = x - x2 + 1;
+        hi = x - x1 + 1;
+    }
 
-#define draw_pixel()                                                                                  \
-{                                                                                                     \
-    if (x >= x1 && x < x2)                                                                            \
-    {                                                                                                 \
-        if (shadow && pix == 0xa)                                                                     \
-        {                                                                                             \
-            pPixel[x] &= 0xfff;                                                                       \
-            pPixel[x] += S16_PALETTE_ENTRIES;                                                         \
-        }                                                                                             \
-        else if (pix != 0 && pix != 15)                                                               \
-        {                                                                                             \
-            if (x > x1) pPixel[x-1] &= 0xfff;                                                         \
-            pPixel[x] = (pix | color);                                                                \
-        }                                                                                             \
-    }                                                                                                 \
+    if (lo < 0) lo = 0;
+    if (hi > cnt) hi = cnt;
+
+    const int32_t n = hi - lo;
+    if (n <= 0)
+        return;
+
+    uint16_t* p = pPixel + x + lo * dx;
+
+    if (shadow)
+    {
+        for (int32_t i = 0; i < n; i++)
+        {
+            *p = static_cast<uint16_t>((*p & 0xfff) + S16_PALETTE_ENTRIES);
+            p += dx;
+        }
+    }
+    else if (dx > 0)
+    {
+        for (int32_t i = 0; i < n; i++)
+            *p++ = val;
+    }
+    else
+    {
+        for (int32_t i = 0; i < n; i++)
+            *p-- = val;
+    }
 }
 
-#else
+static inline bool spr_word(uint16_t* pPixel, const uint32_t pixels, const int32_t rev,
+                            int32_t& x, int32_t& xacc, const int32_t dx, const int32_t hzoom,
+                            const int32_t color, const int32_t shadow, const int32_t x1, const int32_t x2)
+{
+    if (pixels == 0u)
+    {
+        for (int32_t i = 0; i < 8; i++)
+        {
+            while (xacc < 0x200)
+            {
+                x += dx;
+                xacc += hzoom;
+            }
+            xacc -= 0x200;
+        }
+        return false;
+    }
 
-#define draw_pixel()                                                                                  \
-{                                                                                                     \
-    if (x >= x1 && x < x2 && pix != 0 && pix != 15)                                                   \
-    {                                                                                                 \
-        if (shadow && pix == 0xa)                                                                     \
-        {                                                                                             \
-            pPixel[x] &= 0xfff;                                                                       \
-            pPixel[x] += S16_PALETTE_ENTRIES;                                                         \
-        }                                                                                             \
-        else                                                                                          \
-        {                                                                                             \
-            pPixel[x] = (pix | color);                                                                \
-        }                                                                                             \
-    }                                                                                                 \
+    for (int32_t i = 0; i < 8; i++)
+    {
+        const int32_t shift = rev ? (i << 2) : (28 - (i << 2));
+        const int32_t pix = static_cast<int32_t>((pixels >> shift) & 0xf);
+        const int32_t xi = x;
+        int32_t cnt = 0;
+
+        while (xacc < 0x200)
+        {
+            x += dx;
+            xacc += hzoom;
+            cnt++;
+        }
+        xacc -= 0x200;
+
+        if (cnt > 0 && pix != 0 && pix != 15)
+        {
+            spr_fill(pPixel, xi, dx, cnt, x1, x2, static_cast<uint16_t>(pix | color),
+                     shadow & static_cast<int32_t>(pix == 0xa));
+        }
+    }
+
+    return rev ? ((pixels & 0x0f000000u) == 0x0f000000u) : ((pixels & 0x000000f0u) == 0x000000f0u);
 }
-
-#endif
 
 void hwsprites::render(const uint8_t priority)
 {
@@ -218,7 +257,7 @@ void hwsprites::render(const uint8_t priority)
         int32_t xdelta = ((ramBuff[data+4] & 0x2000) != 0) ? 1 : -1;
         int32_t hzoom    = ramBuff[data+4] & 0x7ff;     
         int32_t color   = COLOR_BASE + ((ramBuff[data+5] & 0x7f) << 4);
-        int32_t x, y, ytarget, yacc = 0, pix;
+        int32_t x, y, ytarget, yacc = 0;
             
         // adjust X coordinate
         // note: the threshhold below is a guess. If it is too high, rachero will draw garbage
@@ -256,63 +295,73 @@ void hwsprites::render(const uint8_t priority)
             vzoom >>= 1;
         }
 
+        const int32_t width = config.s16_width;
+        const int32_t scr_h = config.s16_height;
+        const int32_t clip1 = x1;
+        const int32_t clip2 = x2;
+        const int32_t bound_lo = (clip1 > 0) ? clip1 : 0;
+        const int32_t bound_hi = (clip2 < width) ? clip2 : width;
+        if (bound_lo >= bound_hi) continue;
+        if (xdelta > 0)
+        {
+            if (xpos >= bound_hi) continue;
+        }
+        else
+        {
+            if (xpos < bound_lo) continue;
+        }
+        if (ydelta > 0)
+        {
+            if (top >= scr_h || ytarget <= 0) continue;
+        }
+        else
+        {
+            if (top < 0 || ytarget >= scr_h) continue;
+        }
+
         for (y = top; y != ytarget; y += ydelta)
         {
-            // skip drawing if not within the cliprect
-            if (y >= 0 && y < config.s16_height)
+            if (ydelta > 0)
             {
-                uint16_t* pPixel = &video.pixels[y * config.s16_width];
+                if (y >= scr_h) break;
+            }
+            else
+            {
+                if (y < 0) break;
+            }
+
+            if (y >= 0 && y < scr_h)
+            {
+                uint16_t* pPixel = &video.pixels[y * width];
                 int32_t xacc = 0;
 
-                // non-flipped case
                 if (flip == 0)
                 {
-                    // start at the word before because we preincrement below
-                    ramBuff[data+7] = (addr - 1);
+                    uint16_t saddr = static_cast<uint16_t>(addr - 1);
 
-                    for (x = xpos; (xdelta > 0 && x < config.s16_width) || (xdelta < 0 && x >= 0); )
+                    for (x = xpos; (xdelta > 0 && x < bound_hi) || (xdelta < 0 && x >= bound_lo); )
                     {
-                        uint32_t pixels = spritedata[++ramBuff[data+7]]; // Add to base sprite data the vzoom value
+                        saddr = static_cast<uint16_t>(saddr + 1);
 
-                        // draw four pixels
-                        pix = (pixels >> 28) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 24) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 20) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 16) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 12) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >>  8) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >>  4) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >>  0) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-
-                        // stop if the second-to-last pixel in the group was 0xf
-                        if ((pixels & 0x000000f0) == 0x000000f0)
+                        if (spr_word(pPixel, spritedata[saddr], 0, x, xacc, xdelta, hzoom,
+                                     color, shadow, clip1, clip2))
                             break;
                     }
+                    ramBuff[data+7] = saddr;
                 }
-                // flipped case
                 else
                 {
-                    // start at the word after because we predecrement below
-                    ramBuff[data+7] = (addr + 1);
+                    uint16_t saddr = static_cast<uint16_t>(addr + 1);
 
-                    for (x = xpos; (xdelta > 0 && x < config.s16_width) || (xdelta < 0 && x >= 0); )
+                    for (x = xpos; (xdelta > 0 && x < bound_hi) || (xdelta < 0 && x >= bound_lo); )
                     {
-                        uint32_t pixels = spritedata[--ramBuff[data+7]];
+                        saddr = static_cast<uint16_t>(saddr - 1);
 
-                        // draw four pixels
-                        pix = (pixels >>  0) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >>  4) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >>  8) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 12) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 16) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 20) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 24) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-                        pix = (pixels >> 28) & 0xf; while (xacc < 0x200) { draw_pixel(); x += xdelta; xacc += hzoom; } xacc -= 0x200;
-
-                        // stop if the second-to-last pixel in the group was 0xf
-                        if ((pixels & 0x0f000000) == 0x0f000000)
+                        if (spr_word(pPixel, spritedata[saddr], 1, x, xacc, xdelta, hzoom,
+                                     color, shadow, clip1, clip2))
                             break;
                     }
+                    ramBuff[data+7] = saddr;
                 }
             }
             // accumulate zoom factors; if we carry into the high bit, skip an extra row

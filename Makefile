@@ -1,4 +1,4 @@
-PS3DEV ?= /mnt/d/ps3dev-sdk
+PS3DEV ?= /mnt/d/ps3-dev
 PSL1GHT := $(PS3DEV)
 PORTLIBS := $(PS3DEV)/portlibs/ppu
 
@@ -36,13 +36,14 @@ PS3_SRCS := $(wildcard ps3/*.cpp)
 SRCS := $(CORE_SRCS) $(PS3_SRCS)
 PREBUILT_OBJS := ps3/prebuilt/SDL_PSL1GHTrender.o
 OBJS := $(patsubst %.cpp,build/%.o,$(SRCS)) $(PREBUILT_OBJS)
+DEPS := $(patsubst %.cpp,build/%.d,$(SRCS))
 
 INCLUDES := -Isrc/main -Ips3 \
 	-I$(PS3DEV)/ppu/include -I$(PS3DEV)/ppu/ppu/include \
 	-I$(PORTLIBS)/include -I$(PORTLIBS)/include/SDL2 -I$(PORTLIBS)/include/freetype2
 DEFS := -D__PS3__ -D__PSL1GHT__ -DPS3_PORT -DSDL_MAIN_HANDLED -DCOMPILE_SOUND_CODE -D__BIG_ENDIAN__
 CXXFLAGS := -O2 -mcpu=cell -m64 -std=gnu++17 -fno-strict-aliasing -fsigned-char \
-	-fno-tree-vectorize -fno-tree-slp-vectorize -fcommon \
+	-fno-tree-vectorize -fno-tree-slp-vectorize -fcommon -MMD -MP \
 	-Wno-write-strings -Wno-register $(DEFS) $(INCLUDES)
 LDFLAGS := -m64 -Wl,--wrap=rsxSetTransferScaleSurface -L$(PS3DEV)/ppu/lib -L$(PS3DEV)/ppu/ppu/lib -L$(PORTLIBS)/lib
 LIBS := -lSDL2_ttf -lfreetype -lpng -lSDL2 -lgcm_sys -lio -laudio -lsysutil -lsysmodule -lrsx -lrt -llv2 -lz -lm -lc
@@ -74,3 +75,5 @@ self: $(TARGET).elf
 
 clean:
 	rm -rf build $(TARGET).elf $(TARGET).stripped.elf $(TARGET).self
+
+-include $(DEPS)

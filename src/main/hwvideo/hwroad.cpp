@@ -239,6 +239,7 @@ void HWRoad::render_background_lores(uint16_t* pixels)
 {
     int x, y;
     uint16_t* roadram = ramBuff;
+    const int width = config.s16_width;
 
     for (y = 0; y < S16_HEIGHT; y++) 
     {
@@ -278,11 +279,11 @@ void HWRoad::render_background_lores(uint16_t* pixels)
         // fill the scanline with color
         if (color != -1) 
         {
-            uint16_t* pPixel = pixels + (y * config.s16_width);
-            color |= color_offset3;
+            uint16_t* pPixel = pixels + (y * width);
+            uint16_t c16 = static_cast<uint16_t>(color | color_offset3);
             
-            for (x = 0; x < config.s16_width; x++)
-                *(pPixel)++ = color;
+            for (x = 0; x < width; x++)
+                *(pPixel)++ = c16;
         }
     }
 }
@@ -292,6 +293,8 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
 {
     int x, y;
     uint16_t* roadram = ramBuff;
+    const int width = config.s16_width;
+    const uint16_t s16_x = 0x5f8 + config.s16_x_off;
     
     for (y = 0; y < S16_HEIGHT; y++) 
     {
@@ -310,7 +313,7 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
         if (((data0 & 0x800) != 0) && ((data1 & 0x800) != 0))
             continue;
 
-        uint16_t* pPixel = pixels + (y * config.s16_width);
+        uint16_t* pPixel = pixels + (y * width);
         int32_t hpos0, hpos1, color0, color1;
         int32_t control = road_control & 3;
 
@@ -343,9 +346,6 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
         color_table[0x13] = ((data1 & 0x200) != 0) ? color_table[0x10] : (color_offset2 ^ 0x10 ^ bgcolor);
         color_table[0x17] = color_offset1 ^ 0x0e ^ ((color1 >> 7) & 1);
 
-        // Shift road dependent on whether we are in widescreen mode or not
-        uint16_t s16_x = 0x5f8 + config.s16_x_off;
-
         // draw the road
         switch (control) 
         {
@@ -353,7 +353,7 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
                 if (data0 & 0x800)
                     continue;
                 hpos0 = (hpos0 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix0 = (hpos0 < 0x200) ? src0[hpos0] : 3;
                     pPixel[x] = color_table[0x00 + pix0];
@@ -364,7 +364,7 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
             case 1:
                 hpos0 = (hpos0 - (s16_x + x_offset)) & 0xfff;
                 hpos1 = (hpos1 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix0 = (hpos0 < 0x200) ? src0[hpos0] : 3;
                     int pix1 = (hpos1 < 0x200) ? src1[hpos1] : 3;
@@ -381,7 +381,7 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
             case 2:
                 hpos0 = (hpos0 - (s16_x + x_offset)) & 0xfff;
                 hpos1 = (hpos1 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix0 = (hpos0 < 0x200) ? src0[hpos0] : 3;
                     int pix1 = (hpos1 < 0x200) ? src1[hpos1] : 3;
@@ -399,7 +399,7 @@ void HWRoad::render_foreground_lores(uint16_t* pixels)
                 if (data1 & 0x800)
                     continue;
                 hpos1 = (hpos1 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix1 = (hpos1 < 0x200) ? src1[hpos1] : 3;
                     pPixel[x] = color_table[0x10 + pix1];
@@ -417,8 +417,10 @@ void HWRoad::render_background_hires(uint16_t* pixels)
 {
     int x, y;
     uint16_t* roadram = ramBuff;
+    const int width = config.s16_width;
+    const int height = config.s16_height;
 
-    for (y = 0; y < config.s16_height; y += 2) 
+    for (y = 0; y < height; y += 2) 
     {
         int data0 = roadram[0x000 + (y >> 1)];
         int data1 = roadram[0x100 + (y >> 1)];
@@ -456,15 +458,20 @@ void HWRoad::render_background_hires(uint16_t* pixels)
         // fill the scanline with color
         if (color != -1) 
         {
-            uint16_t* pPixel = pixels + (y * config.s16_width);
-            color |= color_offset3;
+            uint16_t* pPixel = pixels + (y * width);
+            uint16_t* pPixel2 = pPixel + width;
+            uint16_t c16 = static_cast<uint16_t>(color | color_offset3);
             
-            for (x = 0; x < config.s16_width; x++)
-                *(pPixel)++ = color;
+            for (x = 0; x < width; x++)
+            {
+                pPixel[x] = c16;
+                pPixel2[x] = c16;
+            }
         }
-
-        // Hi-Res Mode: Copy extra line of background
-        memcpy(pixels + ((y+1) * config.s16_width), pixels + (y * config.s16_width), sizeof(uint16_t) * config.s16_width);
+        else
+        {
+            memcpy(pixels + ((y+1) * width), pixels + (y * width), sizeof(uint16_t) * width);
+        }
     }
 }
 
@@ -476,12 +483,15 @@ void HWRoad::render_foreground_hires(uint16_t* pixels)
 {
     int x, y, yy;
     uint16_t* roadram = ramBuff;
+    const int width = config.s16_width;
+    const int height = config.s16_height;
+    const uint16_t s16_x = 0x5f8 + config.s16_x_off;
     
     uint16_t color_table[32];
     int32_t color0, color1;
     int32_t bgcolor; // 8 bits
 
-    for (y = 0; y < config.s16_height; y++) 
+    for (y = 0; y < height; y++) 
     {
         yy = y >> 1;
        
@@ -569,9 +579,7 @@ void HWRoad::render_foreground_hires(uint16_t* pixels)
         if (src1 == NULL)
             src1 = ((data1 & 0x800) != 0) ? roads + 256 * 2 * 512 : (roads + (0x100 + ((data1 >> 1) & 0xff)) * 512);
 
-        // Shift road dependent on whether we are in widescreen mode or not
-        uint16_t s16_x = 0x5f8 + config.s16_x_off;
-        uint16_t* const pPixel = pixels + (y * config.s16_width);
+        uint16_t* const pPixel = pixels + (y * width);
 
         // draw the road
         switch (road_control & 3)
@@ -580,7 +588,7 @@ void HWRoad::render_foreground_hires(uint16_t* pixels)
                 if (data0 & 0x800)
                     continue;
                 hpos0 = (hpos0 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix0 = (hpos0 < 0x200) ? src0[hpos0] : 3;
                     pPixel[x] = color_table[0x00 + pix0];
@@ -592,7 +600,7 @@ void HWRoad::render_foreground_hires(uint16_t* pixels)
             case 1:
                 hpos0 = (hpos0 - (s16_x + x_offset)) & 0xfff;
                 hpos1 = (hpos1 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix0 = (hpos0 < 0x200) ? src0[hpos0] : 3;
                     int pix1 = (hpos1 < 0x200) ? src1[hpos1] : 3;
@@ -612,7 +620,7 @@ void HWRoad::render_foreground_hires(uint16_t* pixels)
             case 2:
                 hpos0 = (hpos0 - (s16_x + x_offset)) & 0xfff;
                 hpos1 = (hpos1 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix0 = (hpos0 < 0x200) ? src0[hpos0] : 3;
                     int pix1 = (hpos1 < 0x200) ? src1[hpos1] : 3;
@@ -633,7 +641,7 @@ void HWRoad::render_foreground_hires(uint16_t* pixels)
                 if (data1 & 0x800)
                     continue;
                 hpos1 = (hpos1 - (s16_x + x_offset)) & 0xfff;
-                for (x = 0; x < config.s16_width; x++) 
+                for (x = 0; x < width; x++) 
                 {
                     int pix1 = (hpos1 < 0x200) ? src1[hpos1] : 3;
                     pPixel[x] = color_table[0x10 + pix1];                   
